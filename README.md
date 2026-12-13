@@ -14,7 +14,7 @@ _Built for applications powered by [http-error-kit][http-error-kit], this middle
 [![Codacy Badge](https://app.codacy.com/project/badge/Grade/bf305cd8aa0146568be65560e52fa8d4)](https://app.codacy.com/gh/Skillnter/wthek-fastify-middleware/dashboard?utm_source=gh&utm_medium=referral&utm_content=&utm_campaign=Badge_grade)
 ![npms.io (final)](https://img.shields.io/npms-io/maintenance-score/%40wthek%2Ffastify-middleware?color=brightgreen)
 ![npm](https://img.shields.io/npm/dy/%40wthek%2Ffastify-middleware)
-[![Socket Badge](https://socket.dev/api/badge/npm/package/@wthek/fastify-middleware/1.2.0)](https://socket.dev/npm/package/@wthek/fastify-middleware/overview/1.2.0)
+[![Socket Badge](https://socket.dev/api/badge/npm/package/@wthek/fastify-middleware/)](https://socket.dev/npm/package/@wthek/fastify-middleware/overview/)
 [![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-121013?logo=github&logoColor=white)](https://skillnter.github.io/wthek-fastify-middleware/)
 [![Github Sponsors](https://img.shields.io/badge/GitHub%20Sponsors-30363D?&logo=GitHub-Sponsors&logoColor=EA4AAA)](https://github.com/sponsors/Skillnter)
 [![Open Collective](https://img.shields.io/badge/Open%20Collective-3385FF?logo=open-collective&logoColor=white)](https://opencollective.com/skillnter)
@@ -24,92 +24,82 @@ _Built for applications powered by [http-error-kit][http-error-kit], this middle
 
 ## Features
 
--   **Official `http-error-kit` Extension** – The recommended middleware for Fastify apps.
--   **Auto-sets HTTP status codes** – Ensures the response status matches the error type.
--   **Plug-and-Play Middleware** – Just drop it before starting your server!
--   **Graceful Fallbacks** – Passes unrecognized errors to the default Fastify error handler.
--   **`reply.sent` Guard** – Prevents `FST_ERR_REP_ALREADY_SENT` crashes when the response has already been sent.
--   **Configurable Logging** – Enable built-in Pino logging (`request.log.error`) or provide your own logger callback.
--   **`handleUnknownErrors` Option** – Optionally catch non-Kit errors and return a structured 500 response.
+- **Official `http-error-kit` Extension** – The recommended error handler for Fastify apps.
+- **Status, headers and body** – Sends the error's status code, its headers (`WWW-Authenticate`, `Allow`, `Retry-After`) and its body.
+- **Problem Details** – With `KitHttpErrorConfig.useProblemDetails()`, responses are RFC 9457 Problem Details sent as `application/problem+json`.
+- **Nothing leaks** – Unknown errors become a 500 with only the status phrase, with or without `handleUnknownErrors`. Thrown strings, objects and `null` are never answered with 200.
+- **Fastify's own errors** – Validation, bad JSON, body too large and unsupported media type keep their status; with `handleUnknownErrors` they keep their message too, and validation errors list their issues.
+- **Unknown routes** – `KitFastifyNotFoundHandler()` answers them with a 404 in the same format.
+- **Production-Safe** – No `FST_ERR_REP_ALREADY_SENT` crashes once a reply has been sent.
+- **Configurable Logging** – Fastify's logger (`request.log.error`) or your own callback.
+- **Fastify 4 and 5**, ES modules and CommonJS.
 
 ## Table of Content
 
--   [Installation](#installation)
--   [Usage](#usage)
--   [Options](#options)
--   [How It Works](#how-it-works)
--   [Why Use @wthek/fastify-middleware?](#why-use-wthekfastify-middleware)
--   [AI Agent Integration](#ai-agent-integration)
--   [Explore More WTHek Extensions](#explore-more-wthek-extensions)
--   [People](#people)
--   [Donations](#donations)
--   [License](#license)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Options](#options)
+- [Responses](#responses)
+- [How It Works](#how-it-works)
+- [Why Use @wthek/fastify-middleware?](#why-use-wthekfastify-middleware)
+- [Migrating from 1.x](#migrating-from-1x)
+- [AI Agent Integration](#ai-agent-integration)
+- [Explore More WTHek Extensions](#explore-more-wthek-extensions)
+- [People](#people)
+- [Donations](#donations)
+- [License](#license)
 
 ## Installation
 
 ```console
-npm install @wthek/fastify-middleware
+npm install @wthek/fastify-middleware http-error-kit
 ```
+
+> **Peer dependencies:** `fastify` (v4 or v5), and `http-error-kit` 2.x installed next to this package, as above. Your app and this package then share one copy of the kit, including its formatter configuration.
 
 ## Usage
 
-**Add Middleware Just Before Starting the Server**
+Call `KitFastifyMiddleware(app)` and register `KitFastifyNotFoundHandler()` before the server starts. Within one plugin context, it doesn't matter whether that is before or after the routes.
 
-To catch all errors correctly, call `KitFastifyMiddleware(app)` after all routes but before starting your Fastify server.
-
-```Javascript
+```javascript
 import Fastify from "fastify";
-import { KitHttpError } from "http-error-kit";
-import { KitFastifyMiddleware } from "@wthek/fastify-middleware";
+import { BadRequestError } from "http-error-kit";
+import {
+  KitFastifyMiddleware,
+  KitFastifyNotFoundHandler,
+} from "@wthek/fastify-middleware";
 
 const fastify = Fastify({ logger: true });
 
-KitFastifyMiddleware(fastify);
+KitFastifyMiddleware(fastify, { handleUnknownErrors: true });
+fastify.setNotFoundHandler(KitFastifyNotFoundHandler());
 
-fastify.get("/", async (request, reply) => {
-    throw new KitHttpError(400, "Bad Request");
+fastify.get("/", async () => {
+  throw new BadRequestError("Invalid request!");
 });
 
-const start = async () => {
-    try {
-        await fastify.listen({ port: 3000 });
-        console.log("Server running at http://localhost:3000");
-    } catch (err) {
-        fastify.log.error(err);
-        process.exit(1);
-    }
-};
-
-start();
+await fastify.listen({ port: 3000 });
 ```
+
+`KitFastifyNotFoundHandler()` is optional. Without it, Fastify answers unknown routes with its own 404 body.
 
 **With Options**
 
-```Javascript
-import Fastify from "fastify";
-import { KitFastifyMiddleware } from "@wthek/fastify-middleware";
-
-const fastify = Fastify({ logger: true });
-
+```javascript
 KitFastifyMiddleware(fastify, {
-    log: true,                // Log errors via Fastify's built-in Pino logger
-    handleUnknownErrors: true // Return structured 500 for non-Kit errors
+  log: true, // Log errors via Fastify's built-in Pino logger
+  handleUnknownErrors: true, // Answer every error in the kit's format
 });
 ```
 
 **Custom Logger**
 
-```Javascript
-import Fastify from "fastify";
-import { KitFastifyMiddleware } from "@wthek/fastify-middleware";
-
-const fastify = Fastify({ logger: true });
-
+```javascript
 KitFastifyMiddleware(fastify, {
-    log: (error, request) => {
-        // Custom logging logic (e.g. Winston, Pino, Bunyan, Sentry)
-        console.error(`[${request.method}] ${request.url}`, error);
-    }
+  log: (error, request) => {
+    // Custom logging logic (e.g. Winston, Pino, Bunyan, Sentry)
+    console.error(`[${request.method}] ${request.url}`, error);
+  },
 });
 ```
 
@@ -117,7 +107,7 @@ KitFastifyMiddleware(fastify, {
 
 If you prefer explicit control or need to register the handler on a scoped plugin, use `KitFastifyErrorHandler` instead:
 
-```Javascript
+```javascript
 import Fastify from "fastify";
 import { KitFastifyErrorHandler } from "@wthek/fastify-middleware";
 
@@ -125,43 +115,98 @@ const fastify = Fastify({ logger: true });
 
 // Pass the handler directly to setErrorHandler
 fastify.setErrorHandler(KitFastifyErrorHandler({ log: true }));
-```
 
-```Javascript
 // Or scope it to a specific plugin
 fastify.register(async (instance) => {
-    instance.setErrorHandler(
-        KitFastifyErrorHandler({ handleUnknownErrors: true })
-    );
+  instance.setErrorHandler(
+    KitFastifyErrorHandler({ handleUnknownErrors: true }),
+  );
 
-    instance.get("/scoped", async () => {
-        throw new KitHttpError(400, "Bad Request");
-    });
+  instance.get("/scoped", async () => {
+    throw new BadRequestError("Bad Request");
+  });
 });
 ```
 
 ## Options
 
-| Option                | Type                                        | Default | Description                                                                                             |
-| --------------------- | ------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------- |
-| `log`                 | `boolean \| ((error, req) => void)`         | `false` | When `true`, logs via Fastify's `request.log.error`. When a function, uses your custom logger callback. |
-| `handleUnknownErrors` | `boolean`                                   | `false` | When `true`, returns a structured `{ statusCode: 500, message: "Internal Server Error" }` for non-Kit errors instead of passing them to the default Fastify error handler. |
+| Option                | Type                                | Default | Description                                                                                                                                                                                                                                                                                                                        |
+| --------------------- | ----------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `log`                 | `boolean \| ((error, req) => void)` | `false` | When `true`, logs via Fastify's `request.log.error`. When a function, uses your custom logger callback.                                                                                                                                                                                                                            |
+| `handleUnknownErrors` | `boolean`                           | `false` | When `true`, answers errors that aren't kit errors in the kit's format: Fastify's own 4xx errors keep their status and message, other errors become a 500 with only the status phrase. When `false`, they go to the next error handler (Fastify's default): Fastify's own 4xx errors as they are, everything else masked as a 500. |
+
+## Responses
+
+Kit errors are sent as `serializeKitError()` from `http-error-kit` returns them:
+
+- **Status:** the error's status code.
+- **Headers:** headers set on the error with `setHeader()` or `setHeaders()`, such as `WWW-Authenticate`, `Allow` or `Retry-After`.
+- **Content type:** `application/problem+json` for Problem Details, otherwise `application/json`.
+- **Body:** the error's JSON body, sent as a string, so a route's response schema doesn't reshape it.
+
+```javascript
+// Default
+throw new NotFoundError("User not found");
+// 404, application/json
+// { "statusCode": 404, "message": "User not found" }
+
+// With KitHttpErrorConfig.useProblemDetails()
+throw new NotFoundError("User not found", { userId: "42" });
+// 404, application/problem+json
+// { "type": "https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.5",
+//   "title": "Not Found", "status": 404, "detail": "User not found", "userId": "42" }
+```
+
+**Errors that aren't kit errors**
+
+| Error                                                                | `handleUnknownErrors: true`                                      | `handleUnknownErrors: false`                                                  |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Fastify's own 4xx (validation, bad JSON, body too large, media type) | Kit format, status and message kept; validation lists its issues | Fastify's default body, status and message kept                               |
+| Other `Error` with a 4xx `statusCode` or `status`                    | Kit format, status kept, message replaced by the status phrase   | Fastify's default body, status and message kept                               |
+| Anything else (`Error`, 5xx, strings, objects, `null`)               | Kit format, 500, "Internal Server Error"                         | Fastify's default body, 500, "Internal Server Error"; the original is `cause` |
+
+With `handleUnknownErrors` and Problem Details on, validation issues are `invalidParams`:
+
+```json
+{
+  "type": "https://www.rfc-editor.org/rfc/rfc9110.html#section-15.5.1",
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "body must have required property 'name'",
+  "invalidParams": [
+    {
+      "path": "body",
+      "message": "must have required property 'name'",
+      "keyword": "required"
+    }
+  ]
+}
+```
+
+Unknown routes get a `NotFoundError` with the request path (without the query string) as the Problem Details `instance`.
 
 ## How It Works
 
--   Catches errors thrown in routes and hooks
--   Checks `reply.sent` to avoid `FST_ERR_REP_ALREADY_SENT` crashes
--   Checks if the error is an instance of any `http-error-kit` Errors
--   Formats the error response and sets the correct HTTP status code
--   Passes other errors to the default Fastify error handler (_when `handleUnknownErrors` is disabled_)
--   Returns a structured 500 response for unknown errors (_when `handleUnknownErrors` is enabled_)
+- Catches errors thrown in routes and hooks, and errors passed to `reply.send()`.
+- Does nothing once a reply has been sent, and ends the connection if headers were already written straight to `reply.raw`.
+- Kit errors (from either the ES module or the CommonJS build of `http-error-kit`) are sent with their status, headers, content type and body.
+- Other errors are answered as in [Responses](#responses). Without `handleUnknownErrors`, the handler throws them on to the next error handler, as Fastify expects.
 
 ## Why Use `@wthek/fastify-middleware`?
 
--   **No more manual error handling** – Status codes are automatically set.
--   **Consistent API responses** – Standardized errors improve debugging & logging.
--   **Works perfectly with `http-error-kit`** – Fully compatible with existing `http-error-kit` error structures.
--   **Production-safe** – Guards against double-reply crashes and supports structured fallback responses.
+- **No more manual error handling** – Status codes and headers come from the error class.
+- **Consistent API responses** – Every error, including unknown routes and validation errors, has the same format.
+- **Nothing leaks** – Fastify's default handler sends the message of a 500 error; this handler never does.
+- **Works with `http-error-kit` formatters** – Custom formatters and Problem Details via `KitHttpErrorConfig`.
+
+## Migrating from 1.x
+
+- **Body:** the response body is now the error's JSON (`toJSON()`): your formatter's output or Problem Details. 1.x passed the error object to `reply.send()`, so Fastify built its own error body (`statusCode`, `error`, `message`) and the kit's format was lost.
+- **Content type:** Problem Details responses are sent as `application/problem+json` (1.x: `application/json`).
+- **Unknown errors without `handleUnknownErrors`:** a thrown string, object or `null` is now a 500 (1.x answered 200, with a string sent as the body). A 500 error's message no longer reaches the client: Fastify's default handler gets a masked error, with the original as `cause` for logging.
+- **Unknown errors with `handleUnknownErrors`:** Fastify's own 4xx errors keep their status and message (1.x: 500), and validation errors list their issues.
+- **New:** `KitFastifyNotFoundHandler()` for unknown routes.
+- **Dependencies:** `http-response-status-code` is no longer a dependency of this package. Requires `http-error-kit` 2.x.
 
 ## AI Agent Integration
 
@@ -169,8 +214,9 @@ When building with AI coding assistants (Claude Code, Cursor, GitHub Copilot, An
 
 ```markdown
 ### Fastify Error Handling Rule
+
 - Always throw errors using `http-error-kit` classes (e.g., `BadRequestError`, `NotFoundError`, `UnauthorizedError`) inside Fastify route handlers.
-- In Fastify bootstrap, register `@wthek/fastify-middleware`: `KitFastifyMiddleware(app, { handleUnknownErrors: true })`.
+- In Fastify bootstrap, register `@wthek/fastify-middleware`: `KitFastifyMiddleware(app, { handleUnknownErrors: true })` and `app.setNotFoundHandler(KitFastifyNotFoundHandler())`.
 - For scoped plugins, pass `KitFastifyErrorHandler()` directly to `fastify.setErrorHandler()`.
 ```
 
@@ -188,11 +234,11 @@ The original author of the project is [Himanshu Bansal][skillnter]
 
 **This is all voluntary work**, so if you want to support my efforts you can
 
--   [Buy Me A Coffee](https://www.buymeacoffee.com/skillnter)
--   [Paypal](https://www.paypal.me/skillnte)
--   [GitHub Sponsor](https://github.com/sponsors/Skillnter)
--   [Patreon](https://www.patreon.com/skillnter)
--   [Open Collective](https://opencollective.com/skillnter)
+- [Buy Me A Coffee](https://www.buymeacoffee.com/skillnter)
+- [Paypal](https://www.paypal.me/skillnte)
+- [GitHub Sponsor](https://github.com/sponsors/Skillnter)
+- [Patreon](https://www.patreon.com/skillnter)
+- [Open Collective](https://opencollective.com/skillnter)
 
 You can also use the following:
 
