@@ -87,6 +87,8 @@ describe.each(versions)("%s", (_name, createApp) => {
   afterEach(async () => {
     KitHttpErrorConfig.resetFormatter();
     jest.restoreAllMocks();
+    // fetch keeps the connection alive; Node 18's close() waits for it.
+    app?.server.closeAllConnections?.();
     await app?.close();
   });
 
