@@ -190,7 +190,7 @@ Unknown routes get a `NotFoundError` with the request path (without the query st
 - Catches errors thrown in routes and hooks, and errors passed to `reply.send()`.
 - Does nothing once a reply has been sent, and ends the connection if headers were already written straight to `reply.raw`.
 - Kit errors (from either the ES module or the CommonJS build of `http-error-kit`) are sent with their status, headers, content type and body.
-- Other errors are answered as in [Responses](#responses). Without `handleUnknownErrors`, the handler throws them on to the next error handler, as Fastify expects.
+- Other errors are answered as in [Responses](#responses). Without `handleUnknownErrors`, the handler passes them on to the next error handler with `reply.send(error)`, which works on every Fastify 4 and 5 release (a throw from an error handler was not caught on every path before Fastify 4.27).
 
 ## Why Use `@wthek/fastify-middleware`?
 

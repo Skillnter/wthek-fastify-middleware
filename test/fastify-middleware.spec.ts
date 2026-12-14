@@ -16,7 +16,7 @@ import {
   UnauthorizedError,
 } from "http-error-kit";
 import { KitGeneralError } from "http-error-kit/generic";
-import { toFastifyClientError } from "../src/utils";
+import { maskUnknownError, toFastifyClientError } from "../src/utils";
 import {
   KitFastifyErrorHandler,
   KitFastifyMiddleware,
@@ -430,6 +430,40 @@ describe("KitFastifyErrorHandler without a server", () => {
     KitFastifyErrorHandler()(new BadRequestError(), request(), reply);
     expect(reply.code).not.toHaveBeenCalled();
   });
+
+  // Fastify before 4.27 did not catch a throw from an error handler on every
+  // path (a bad JSON body, a hook error): the request got no answer.
+  it("hands unknown errors on with reply.send instead of throwing", () => {
+    const original = new Error("SECRET");
+    const reply = {
+      sent: false,
+      raw: { headersSent: false },
+      send: jest.fn(),
+    } as unknown as FastifyReply;
+    expect(() =>
+      KitFastifyErrorHandler()(original, request(), reply),
+    ).not.toThrow();
+    expect(reply.send).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: "Internal Server Error",
+        statusCode: 500,
+        cause: original,
+      }),
+    );
+  });
+
+  it("hands Fastify's own 4xx errors on unchanged", () => {
+    const error = Object.assign(new SyntaxError("Unexpected token"), {
+      statusCode: 400,
+    });
+    const reply = {
+      sent: false,
+      raw: { headersSent: false },
+      send: jest.fn(),
+    } as unknown as FastifyReply;
+    KitFastifyErrorHandler()(error, request(), reply);
+    expect(reply.send).toHaveBeenCalledWith(error);
+  });
 });
 
 describe("toFastifyClientError", () => {
@@ -443,6 +477,41 @@ describe("toFastifyClientError", () => {
     ).toMatchObject({
       details: { issues: [{ path: "", keyword: "type" }] },
     });
+  });
+
+  // Fastify before 4.17 set the 400 of a validation error on the reply only.
+  it("treats a validation error without a status as a 400", () => {
+    const error = Object.assign(new Error("body/age must be number"), {
+      validation: [
+        { instancePath: "/age", message: "must be number", keyword: "type" },
+      ],
+      validationContext: "body",
+    });
+    const kit = toFastifyClientError(error) as KitHttpError;
+    expect(kit.statusCode).toBe(400);
+    expect(kit.toJSON()).toMatchObject({
+      message: "body/age must be number",
+      details: {
+        issues: [{ path: "body/age", message: "must be number" }],
+      },
+    });
+    expect(maskUnknownError(error)).toBe(error);
+  });
+
+  it.each([
+    ["no validation context", { validation: [] }],
+    [
+      "a 5xx status",
+      { validation: [], validationContext: "body", statusCode: 500 },
+    ],
+    [
+      "a validation that isn't a list",
+      { validation: {}, validationContext: "body" },
+    ],
+  ])("doesn't trust an error with %s", (_name, fields) => {
+    const error = Object.assign(new Error("SECRET"), fields);
+    expect(toFastifyClientError(error)).toBe(error);
+    expect(maskUnknownError(error).message).toBe("Internal Server Error");
   });
 
   it("returns other 4xx errors unchanged", () => {

@@ -64,7 +64,10 @@ export function KitFastifyErrorHandler(
       sendSerializedError(reply, out);
       return;
     }
-    // Thrown from an error handler, Fastify passes it to the next one.
-    throw maskUnknownError(error);
+    // Sent from an error handler, an error goes to the next one. This is
+    // what Fastify itself does with an error a handler throws, but before
+    // Fastify 4.27 a throw here was not caught on every path (a bad JSON
+    // body, a hook error) and the request never got an answer.
+    reply.send(maskUnknownError(error));
   };
 }

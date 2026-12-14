@@ -1,8 +1,11 @@
+const BAD_REQUEST = 400;
 const INTERNAL_SERVER_ERROR = 500;
 
 /**
  * Status of an `Error` that is a client error (4xx), from `statusCode` or
- * `status`, as Fastify and http-errors set them.
+ * `status`, as Fastify and http-errors set them. A Fastify validation error
+ * without a status is a 400: Fastify before 4.17 set the status on the reply
+ * only, not on the error.
  *
  * @param {unknown} error - The thrown value.
  * @returns {number | undefined} The 4xx status, or `undefined`.
@@ -11,10 +14,13 @@ export const clientStatusOf = (error: unknown): number | undefined => {
   if (!(error instanceof Error)) {
     return undefined;
   }
-  const { statusCode, status } = error as Error & {
-    statusCode?: unknown;
-    status?: unknown;
-  };
+  const { statusCode, status, validation, validationContext } =
+    error as Error & {
+      statusCode?: unknown;
+      status?: unknown;
+      validation?: unknown;
+      validationContext?: unknown;
+    };
   for (const value of [statusCode, status]) {
     if (
       typeof value === "number" &&
@@ -24,6 +30,14 @@ export const clientStatusOf = (error: unknown): number | undefined => {
     ) {
       return value;
     }
+  }
+  if (
+    statusCode === undefined &&
+    status === undefined &&
+    Array.isArray(validation) &&
+    typeof validationContext === "string"
+  ) {
+    return BAD_REQUEST;
   }
   return undefined;
 };
